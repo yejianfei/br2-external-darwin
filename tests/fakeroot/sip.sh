@@ -107,7 +107,8 @@ test_lost_preload_fails_loudly() {
 	: >"$T_TMP/root/f"
 	printf '#!/bin/sh\nset -e\nchown 0:0 %s/root/f\n' "$T_TMP" >"$T_TMP/outer.sh"
 	chmod +x "$T_TMP/outer.sh"
+	# How it fails depends on SIP: chown without fakeroot, or dyld refusing
+	# the arm64 preload in the arm64e /bin/sh. Failing is what counts.
 	PATH=/usr/bin:/bin:/usr/sbin:/sbin FAKEROOTDONTTRYCHOWN=1 assert_fails \
 		"$T_FAKEROOT_OUT/host/bin/fakeroot" -- "$T_TMP/outer.sh"
-	assert_contains "$(cat "$T_TMP/fails.log")" "Operation not permitted" "error message"
 }
