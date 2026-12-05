@@ -28,12 +28,19 @@ test_unsupported_version_is_rejected() {
 }
 
 test_case_insensitive_output_is_rejected() {
-	hdiutil create -quiet -size 64m -fs APFS -volname br-ci "$T_TMP/ci.dmg"
-	hdiutil attach -quiet -nobrowse -mountpoint "$T_TMP/ci" "$T_TMP/ci.dmg"
-	trap 'hdiutil detach -quiet "$T_TMP/ci"' EXIT
-	"$T_BR_MAKE" -s -C "$T_BUILDROOT" O="$T_TMP/ci/out" $T_DEFCONFIG
-	assert_fails "$T_BR_MAKE" -C "$T_BUILDROOT" O="$T_TMP/ci/out" printvars VARS=HOSTCC
-	assert_contains "$(cat "$T_TMP/fails.log")" "$T_TMP/ci/out" "error message"
+	# Not under $T_TMP: an image stored on a volume mounted without owners
+	# (the default for disk images, as in CI) fails to attach with
+	# "Permission denied"
+	local d
+	d=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/br-ci.XXXXXX")" && pwd -P)
+	hdiutil create -size 64m -fs APFS -volname br-ci "$d/ci.dmg"
+	hdiutil attach -nobrowse -mountpoint "$d/ci" "$d/ci.dmg"
+	# -force: the CI runner sometimes reports the volume busy for a moment
+	# shellcheck disable=SC2064 # expand $d now
+	trap "hdiutil detach -force '$d/ci'; rm -rf '$d'" EXIT
+	"$T_BR_MAKE" -s -C "$T_BUILDROOT" O="$d/ci/out" $T_DEFCONFIG
+	assert_fails "$T_BR_MAKE" -C "$T_BUILDROOT" O="$d/ci/out" printvars VARS=HOSTCC
+	assert_contains "$(cat "$T_TMP/fails.log")" "$d/ci/out" "error message"
 	assert_contains "$(cat "$T_TMP/fails.log")" "case-insensitive" "error message"
 }
 
