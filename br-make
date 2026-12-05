@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Run Buildroot on macOS: Homebrew's GNU make and tools, with this tree in
+# BR2_EXTERNAL. Takes the same arguments as make, e.g.
+#
+#   br-make -C buildroot BR2_EXTERNAL=/path/to/my-tree my_defconfig
+#   br-make -C buildroot
+#
+# macOS ships make 3.81, whose $(shell ...) ignores the exported PATH, and a
+# /bin/sh that Buildroot would pick as SHELL. Both bite before Buildroot
+# loads any br2-external tree, hence this wrapper.
+#
+# Written for the bash 3.2 that ships with macOS, since it may run before
+# Homebrew's bash is in PATH.
+set -euo pipefail
+
+BR_DARWIN_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+GNUBIN_FORMULAS="coreutils gnu-sed gawk gnu-tar findutils grep make gpatch"
+BIN_FORMULAS="bash lzip rsync flock"
+
+die() {
+	echo "br-make: $*" >&2
+	exit 1
+}
+
+check_host() {
+	local f missing=""
+
+	[ "$(uname -s)" = Darwin ] || die "macOS only, use make on other hosts"
+	BREW_PREFIX=${BR_DARWIN_BREW_PREFIX:-$(brew --prefix 2>/dev/null || true)}
+	[ -n "$BREW_PREFIX" ] || die "Homebrew not found, see https://brew.sh"
+	for f in $GNUBIN_FORMULAS; do
+		[ -d "$BREW_PREFIX/opt/$f/libexec/gnubin" ] || missing="$missing $f"
+	done
+	for f in $BIN_FORMULAS; do
+		[ -x "$BREW_PREFIX/bin/$f" ] || missing="$missing $f"
+	done
+	[ -z "$missing" ] || die "missing Homebrew packages, run: brew install${missing}"
+}
+
+# Physical path of $2, relative paths taken from directory $1
+realdir() {
+	(cd "$1" 2>/dev/null && cd "$2" 2>/dev/null && pwd -P) || true
+}
+
+# Directory make runs in, from -C / --directory, else the current one
+make_dir() {
+	local dir
+	dir=$(pwd -P)
+
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		-C) shift; dir=$(realdir "$dir" "${1:-.}") ;;
+		-C?*) dir=$(realdir "$dir" "${1#-C}") ;;
+		--directory=*) dir=$(realdir "$dir" "${1#--directory=}") ;;
+		esac
+		shift
+	done
+	echo "$dir"
+}
+
+# Output directory Buildroot will use: O=, else <make dir>/output. Run from
+# an output directory (its generated Makefile), that directory itself.
+output_dir() {
+	local base out="" a
+	base=$(make_dir "$@")
+
+	for a in "$@"; do
+		case "$a" in
+		O=*) out=${a#O=} ;;
+		esac
+	done
+	case "$out" in
+	/*) echo "$out" ;;
+	?*) echo "$base/$out" ;;
+	*)
+		if [ "$base" = "$(pwd -P)" ] && [ -f .br2-external.mk ]; then
+			echo "$base"
+		else
+			echo "$base/output"
+		fi
+		;;
+	esac
+}
+
+# BR2_EXTERNAL to pass: from the command line, else the list recorded in the
+# output directory, with this tree appended when it's missing
+external_list() {
+	local base list="" given=no a dir
+
+	base=$(make_dir "$@")
+	for a in "$@"; do
+		case "$a" in
+		BR2_EXTERNAL=*) list=${a#BR2_EXTERNAL=}; given=yes ;;
+		esac
+	done
+	if [ $given = no ] && [ -f "$(output_dir "$@")/.br2-external.mk" ]; then
+		list=$(sed -n 's/^BR2_EXTERNAL ?= *//p' "$(output_dir "$@")/.br2-external.mk")
+	fi
+	for dir in $list; do
+		if [ "$(realdir "$base" "$dir")" = "$BR_DARWIN_DIR" ]; then
+			echo "$list"
+			return
+		fi
+	done
+	echo "$list${list:+ }$BR_DARWIN_DIR"
+}
+
+main() {
+	local f gnubin="" args=() a
+
+	check_host
+	for f in $GNUBIN_FORMULAS; do
+		gnubin="$gnubin${gnubin:+:}$BREW_PREFIX/opt/$f/libexec/gnubin"
+	done
+	for a in "$@"; do
+		case "$a" in
+		BR2_EXTERNAL=*) ;;
+		*) args+=("$a") ;;
+		esac
+	done
+
+	export PATH="$gnubin:$BREW_PREFIX/bin:$PATH"
+	export BR_DARWIN_ENV=y BR_DARWIN_BREW_PREFIX="$BREW_PREFIX"
+	# SHELL goes on the command line: macOS's /bin/sh is bash 3.2, which sets
+	# $BASH to itself, so Buildroot would otherwise pick /bin/sh.
+	exec "$BREW_PREFIX/opt/make/libexec/gnubin/make" SHELL="$BREW_PREFIX/bin/bash" \
+		${args[@]+"${args[@]}"} BR2_EXTERNAL="$(external_list "$@")"
+}
+
+main "$@"

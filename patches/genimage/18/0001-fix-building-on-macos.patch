@@ -1,0 +1,67 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] Fix building on macOS
+
+macOS has no <endian.h>, get_current_dir_name() or strdupa(). Map the
+htole*() helpers to OSByteOrder, get_current_dir_name() to
+getcwd(NULL, 0), which allocates the buffer the same way on macOS, and
+define strdupa() the way glibc does.
+
+The Linux-only bits in util.c (linux/fs.h, fiemap) are already guarded
+by configure checks.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: N/A, macOS host support only
+---
+ genimage.h             | 15 +++++++++++++++
+ image-android-sparse.c |  2 ++
+ image-hd.c             |  2 ++
+ 3 files changed, 19 insertions(+)
+
+--- a/genimage.h
++++ b/genimage.h
+@@ -5,6 +5,21 @@
+ #include <confuse.h>
+ #include "list.h"
+
++#ifdef __APPLE__
++/* macOS has neither <endian.h>, get_current_dir_name() nor strdupa() */
++#include <alloca.h>
++#include <string.h>
++#include <unistd.h>
++#include <libkern/OSByteOrder.h>
++#define htole16(x) OSSwapHostToLittleInt16(x)
++#define htole32(x) OSSwapHostToLittleInt32(x)
++#define htole64(x) OSSwapHostToLittleInt64(x)
++#define get_current_dir_name() getcwd(NULL, 0)
++#define strdupa(s) ({ \
++	const char *__s = (s); size_t __n = strlen(__s) + 1; \
++	(char *)memcpy(alloca(__n), __s, __n); })
++#endif
++
+ struct image_handler;
+
+ struct image *image_get(const char *filename);
+--- a/image-android-sparse.c
++++ b/image-android-sparse.c
+@@ -15,7 +15,9 @@
+  */
+
+ #include <confuse.h>
++#ifndef __APPLE__
+ #include <endian.h>
++#endif
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <stdlib.h>
+--- a/image-hd.c
++++ b/image-hd.c
+@@ -22,7 +22,9 @@
+ #include <stdlib.h>
+ #include <errno.h>
+ #include <inttypes.h>
++#ifndef __APPLE__
+ #include <endian.h>
++#endif
+ #include <stdbool.h>
+ #include <unistd.h>
+ #include <sys/types.h>

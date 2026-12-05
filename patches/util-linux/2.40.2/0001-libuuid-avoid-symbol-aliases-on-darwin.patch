@@ -1,0 +1,29 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] libuuid: avoid symbol aliases on Darwin
+
+Mach-O has no symbol aliases, so clang rejects __attribute__((alias))
+with "aliases are not supported on darwin". Use a plain wrapper there.
+
+Only affects macOS hosts, the target build never defines __APPLE__.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: N/A, macOS host support only
+---
+ libuuid/src/uuid_time.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+--- a/libuuid/src/uuid_time.c
++++ b/libuuid/src/uuid_time.c
+@@ -85,6 +85,12 @@
+ }
+ #if defined(__USE_TIME_BITS64) && defined(__GLIBC__)
+ extern time_t uuid_time64(const uuid_t uu, struct timeval *ret_tv) __attribute__((weak, alias("__uuid_time")));
++#elif defined(__APPLE__)
++/* Darwin doesn't support symbol aliases */
++time_t uuid_time(const uuid_t uu, struct timeval *ret_tv)
++{
++	return __uuid_time(uu, ret_tv);
++}
+ #else
+ extern time_t uuid_time(const uuid_t uu, struct timeval *ret_tv) __attribute__((weak, alias("__uuid_time")));
+ #endif

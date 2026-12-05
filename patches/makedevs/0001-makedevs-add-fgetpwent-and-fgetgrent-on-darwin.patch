@@ -1,0 +1,83 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] makedevs: add fgetpwent() and fgetgrent() on Darwin
+
+macOS libc has neither, so makedevs doesn't build there. Only the name
+and the id are used, so add a minimal parser for the passwd and group
+line format.
+
+Only affects macOS hosts, the target build never defines __APPLE__.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: N/A, macOS host support only
+---
+ makedevs.c | 59 ++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 59 insertions(+)
+
+--- a/makedevs.c
++++ b/makedevs.c
+@@ -39,6 +39,65 @@
+ #include <sys/capability.h>
+ #endif /* EXTENDED_ATTRIBUTES */
+
++#ifdef __APPLE__
++/*
++ * macOS has no fgetpwent() and fgetgrent(). We only use the name and the
++ * id, so a minimal parser for the passwd and group line format will do.
++ */
++static char *next_field(char **line)
++{
++	char *field = *line;
++	char *sep = strchr(field, ':');
++
++	if (sep) {
++		*sep = '\0';
++		*line = sep + 1;
++	} else {
++		*line = field + strlen(field);
++	}
++	return field;
++}
++
++static struct passwd *fgetpwent(FILE *stream)
++{
++	static struct passwd pw;
++	static char line[1024];
++	char *p;
++
++	while (fgets(line, sizeof(line), stream)) {
++		line[strcspn(line, "\n")] = '\0';
++		if (line[0] == '\0' || line[0] == '#')
++			continue;
++		p = line;
++		pw.pw_name = next_field(&p);
++		pw.pw_passwd = next_field(&p);
++		pw.pw_uid = strtoul(next_field(&p), NULL, 10);
++		pw.pw_gid = strtoul(next_field(&p), NULL, 10);
++		return &pw;
++	}
++	return NULL;
++}
++
++static struct group *fgetgrent(FILE *stream)
++{
++	static struct group gr;
++	static char line[1024];
++	char *p;
++
++	while (fgets(line, sizeof(line), stream)) {
++		line[strcspn(line, "\n")] = '\0';
++		if (line[0] == '\0' || line[0] == '#')
++			continue;
++		p = line;
++		gr.gr_name = next_field(&p);
++		gr.gr_passwd = next_field(&p);
++		gr.gr_gid = strtoul(next_field(&p), NULL, 10);
++		return &gr;
++	}
++	return NULL;
++}
++#endif /* __APPLE__ */
++
+ const char *bb_applet_name;
+ uid_t recursive_uid;
+ gid_t recursive_gid;

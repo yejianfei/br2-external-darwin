@@ -1,0 +1,35 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] meson: skip the version script on Darwin
+
+Apple's linker has no --version-script, so libkmod fails to link on
+macOS hosts. Only the host build runs on Darwin, the target build is
+unchanged.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: N/A, macOS host support only
+---
+--- a/meson.build	2026-12-02 17:14:44
++++ b/meson.build	2026-12-02 17:14:52
+@@ -420,14 +420,20 @@
+ endif
+ 
+ install_headers('libkmod/libkmod.h')
++
++# Apple's linker has no --version-script
++libkmod_link_args = []
++if host_machine.system() != 'darwin'
++  libkmod_link_args += ['-Wl,--version-script', meson.current_source_dir() /
++                                                  'libkmod/libkmod.sym']
++endif
+ 
+ libkmod = shared_library(
+   'kmod',
+   libkmod_files,
+   dependencies : libkmod_deps + cdeps,
+   link_with : libshared,
+-  link_args : ['-Wl,--version-script', meson.current_source_dir() /
+-                                                  'libkmod/libkmod.sym'],
++  link_args : libkmod_link_args,
+   link_depends : files('libkmod/libkmod.sym'),
+   gnu_symbol_visibility : 'hidden',
+   version : '2.5.1',

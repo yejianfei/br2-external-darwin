@@ -1,0 +1,41 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] Skip mdraid images on macOS
+
+The mdraid image type builds the MD superblock from <linux/raid/md_p.h>,
+which macOS doesn't have. Leave the handler out there.
+
+Only affects macOS hosts.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: N/A, macOS host support only
+---
+--- a/genimage.c
++++ b/genimage.c
+@@ -46,7 +46,9 @@
+ 	&ext3_handler,
+ 	&ext4_handler,
+ 	&f2fs_handler,
++#ifndef __APPLE__
+ 	&mdraid_handler,
++#endif
+ 	&btrfs_handler,
+ 	&file_handler,
+ 	&fit_handler,
+--- a/image-mdraid.c
++++ b/image-mdraid.c
+@@ -34,6 +34,9 @@
+ #include <string.h>
+ #include <time.h>
+ #include <errno.h>
++/* The MD superblock format comes from Linux headers, not available on macOS */
++#ifndef __APPLE__
++
+ #include <linux/raid/md_p.h>
+ 
+ #include "genimage.h"
+@@ -486,3 +489,5 @@
+ 	.generate = mdraid_generate,
+ 	.opts = mdraid_opts,
+ };
++
++#endif /* __APPLE__ */

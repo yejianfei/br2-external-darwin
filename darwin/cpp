@@ -1,0 +1,7 @@
+#!/bin/sh
+# Darwin (macOS) host: C preprocessor for host packages.
+#
+# /usr/bin/cpp runs clang in traditional mode, which chokes on the macOS
+# SDK headers (e.g. "missing '(' after '__has_builtin'"), so every
+# configure check going through $CPP fails. Use the regular one.
+exec /usr/bin/clang -E "$@"

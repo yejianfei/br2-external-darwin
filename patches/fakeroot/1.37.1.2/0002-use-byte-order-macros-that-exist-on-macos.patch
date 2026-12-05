@@ -1,0 +1,72 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] Use byte order macros that exist on macOS
+
+__BYTE_ORDER and __LITTLE_ENDIAN come from glibc's <endian.h>. macOS
+has neither, so "__BYTE_ORDER == __BIG_ENDIAN" compares 0 with 0 and
+libfakeroot tags every message as big endian. faked then byte-swaps
+the message and the reply never reaches the caller, which hangs in
+msgrcv() as soon as libSystem calls fstat() during startup.
+
+Backported from fakeroot 2.1.4: use BYTE_ORDER. Unlike upstream, get
+it from <machine/endian.h> on macOS directly instead of through a new
+configure check, so the patch needs no autoreconf.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: https://salsa.debian.org/clint/fakeroot (fixed in 2.1.4)
+---
+--- a/communicate.c
++++ b/communicate.c
+@@ -516,9 +516,9 @@
+   if(init_get_msg()!=-1){
+     memcpy(&fm.msg, buf, sizeof(*buf));
+     fm.mtype=1;
+-#if __BYTE_ORDER == __BIG_ENDIAN
++#if BYTE_ORDER == BIG_ENDIAN
+     ((struct fake_msg*)&fm.msg)->magic=FAKEROOT_MAGIC_BE;
+-#elif __BYTE_ORDER == __LITTLE_ENDIAN
++#elif BYTE_ORDER == LITTLE_ENDIAN
+     ((struct fake_msg*)&fm.msg)->magic=FAKEROOT_MAGIC_LE;
+ #endif
+     do
+@@ -595,9 +595,9 @@
+         Use swapX here instead of ntoh/hton
+         that do nothing on big-endian machines
+       */
+-#if __BYTE_ORDER == __LITTLE_ENDIAN
++#if BYTE_ORDER == LITTLE_ENDIAN
+       if (magic_candidate == FAKEROOT_MAGIC_BE) {
+-#elif __BYTE_ORDER == __BIG_ENDIAN
++#elif BYTE_ORDER == BIG_ENDIAN
+       if (magic_candidate == FAKEROOT_MAGIC_LE) {
+ #endif
+          buf->id = bswapl(buf->id);
+--- a/message.h
++++ b/message.h
+@@ -26,16 +26,22 @@
+ # endif
+ #endif
+ 
+-/* On Solaris, use the native htonll(n)/ntohll(n) */
+-#if !defined(sun) && !defined(_NETINET_IN_H)
+-#if __BYTE_ORDER == __BIG_ENDIAN
++#if defined(__APPLE__)
++# include <machine/endian.h>
++#elif defined(HAVE_ENDIAN_H)
++# include <endian.h>
++#endif
++
++/* On Solaris and macOS, use the native htonll(n)/ntohll(n) */
++#if !defined(sun) && !defined(__APPLE__) && !defined(_NETINET_IN_H)
++#if BYTE_ORDER == BIG_ENDIAN
+ # define htonll(n)  (n)
+ # define ntohll(n)  (n)
+-#elif __BYTE_ORDER == __LITTLE_ENDIAN
++#elif BYTE_ORDER == LITTLE_ENDIAN
+ # define htonll(n)  ((((uint64_t) htonl(n)) << 32LL) | htonl((n) >> 32LL))
+ # define ntohll(n)  ((((uint64_t) ntohl(n)) << 32LL) | ntohl((n) >> 32LL))
+ #endif
+-#endif /* !defined(sun) && !defined(_NETINET_IN_H) */
++#endif /* !defined(sun) && !defined(__APPLE__) && !defined(_NETINET_IN_H) */
+ 
+ /* Endianness-agnostic swappers from byteswap.h */
+ #define bswaps(x) \

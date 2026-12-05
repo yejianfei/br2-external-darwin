@@ -1,0 +1,41 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] Fix building on macOS
+
+macOS has no <sys/sysmacros.h>, major() and minor() come from
+<sys/types.h> there.
+
+Upstream fixed this in commit 77ffb87 with a configure check, which
+would need an autoreconf here. Use an __APPLE__ guard instead, so the
+configure script stays as it is.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: https://github.com/dosfstools/dosfstools/commit/77ffb87e8272760b3bb2dec8f722103b0effb801
+---
+ src/blkdev/blkdev.c | 2 ++
+ src/device_info.c   | 2 ++
+ 2 files changed, 4 insertions(+)
+
+--- a/src/blkdev/blkdev.c
++++ b/src/blkdev/blkdev.c
+@@ -7,7 +7,9 @@
+ #include <sys/types.h>
+ #include <sys/stat.h>
+ #include <sys/ioctl.h>
++#ifndef __APPLE__
+ #include <sys/sysmacros.h>
++#endif
+ #include <unistd.h>
+ #include <stdint.h>
+ #include <stdio.h>
+--- a/src/device_info.c
++++ b/src/device_info.c
+@@ -24,7 +24,9 @@
+ #include <sys/types.h>
+ #include <sys/stat.h>
+ #include <sys/ioctl.h>
++#ifndef __APPLE__
+ #include <sys/sysmacros.h>
++#endif
+
+ #ifdef HAVE_LINUX_LOOP_H
+ #include <linux/loop.h>

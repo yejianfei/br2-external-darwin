@@ -1,0 +1,56 @@
+# Full native builds on Apple Silicon, for releases (v* tags) or on demand
+name: build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [2025.02.3, 2025.02.20, 2026.02.3, 2026.08.2]
+    env:
+      VOLUME: /Volumes/br
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Homebrew packages
+        run: brew install coreutils gnu-sed gawk gnu-tar findutils grep make gpatch bash lzip rsync flock wget gnutls
+
+      - name: Case-sensitive volume
+        run: |
+          hdiutil create -size 120g -type SPARSE -fs "Case-sensitive APFS" -volname br "$RUNNER_TEMP/br.sparseimage"
+          hdiutil attach -nobrowse -mountpoint "$VOLUME" "$RUNNER_TEMP/br.sparseimage"
+          df -h / "$VOLUME"
+
+      - name: Buildroot ${{ matrix.version }}
+        run: |
+          echo "T_BUILDROOT=$(tests/fetch-buildroot.sh ${{ matrix.version }} "$VOLUME")" >> "$GITHUB_ENV"
+          echo "T_TARBALL=$VOLUME/buildroot-${{ matrix.version }}.tar.gz" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: /Volumes/br/dl
+          key: macos-dl-${{ matrix.version }}-${{ hashFiles('patches/**') }}
+          restore-keys: macos-dl-${{ matrix.version }}-
+
+      - name: fast tests
+        env: { T_WORK: /Volumes/br/work, BR2_DL_DIR: /Volumes/br/dl }
+        run: tests/run.sh fast
+
+      - name: fakeroot tests
+        env: { T_WORK: /Volumes/br/work, BR2_DL_DIR: /Volumes/br/dl }
+        run: tests/run.sh fakeroot
+
+      - name: orangepi_pc_defconfig build and image tests
+        env: { T_WORK: /Volumes/br/work, BR2_DL_DIR: /Volumes/br/dl, T_DEFCONFIG: orangepi_pc_defconfig }
+        run: tests/run.sh image
+
+      - name: Disk usage
+        if: always()
+        run: df -h / "$VOLUME"

@@ -1,0 +1,2 @@
+# br2-external-darwin has no options. Everything it does is driven by the
+# host (macOS) and the Buildroot version, see darwin/darwin.mk.

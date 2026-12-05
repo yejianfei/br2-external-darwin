@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Only used by Buildroot's dependency check, which reads the host compiler
+# version from the "gcc version" line of "cc -v". Apple clang doesn't print
+# one, so answer that single query and pass everything else through.
+if [ "$#" -eq 1 ] && [ "$1" = -v ]; then
+	echo "gcc version $(/usr/bin/clang -dumpversion) (Apple clang)"
+	exit 0
+fi
+exec /usr/bin/clang "$@"

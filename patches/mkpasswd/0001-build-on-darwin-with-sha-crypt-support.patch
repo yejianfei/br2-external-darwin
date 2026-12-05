@@ -1,0 +1,44 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] Build on Darwin with SHA crypt support
+
+utils.c asks for _XOPEN_SOURCE 500 to get strdup(), but macOS only
+declares it at a higher X/Open level. Ask for the Darwin extensions too.
+
+config.h only enables the sha-256 and sha-512 methods with glibc. On
+macOS, Buildroot links host-mkpasswd with libxcrypt, which has them, so
+enable them there as well. Without this, the root password can't be
+hashed with the default sha-256 method.
+
+Only affects macOS hosts, the target build never defines __APPLE__.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: N/A, macOS host support only
+---
+ config.h | 2 ++
+ utils.c  | 4 ++++
+ 2 files changed, 6 insertions(+)
+
+--- a/config.h
++++ b/config.h
+@@ -39,6 +39,8 @@
+ #if defined __APPLE__ && defined __MACH__
+ # define HAVE_GETOPT_LONG
+ # define HAVE_GETADDRINFO
++/* Buildroot links host-mkpasswd with libxcrypt on macOS */
++# define HAVE_SHA_CRYPT
+ #endif
+
+ #if defined __GLIBC__
+--- a/utils.c
++++ b/utils.c
+@@ -22,6 +22,10 @@
+
+ /* for strdup */
+ #define _XOPEN_SOURCE 500
++#ifdef __APPLE__
++/* strdup() is hidden at _XOPEN_SOURCE 500 on macOS */
++#define _DARWIN_C_SOURCE
++#endif
+
+ /* System library */
+ #include <stdio.h>

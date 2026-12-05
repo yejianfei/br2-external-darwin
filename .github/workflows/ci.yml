@@ -1,0 +1,28 @@
+# Quick checks on every push: shellcheck and check-package
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: shellcheck
+        run: |
+          shellcheck -x br-make darwin/check-case-sensitive.sh darwin/cpp \
+            darwin/dependencies/gcc darwin/dependencies/g++ \
+            tests/run.sh tests/fetch-buildroot.sh tests/lib.sh tests/*/*.sh
+
+      - name: check-package
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-magic python3-flake8
+          br=$(tests/fetch-buildroot.sh 2026.08.2 "$RUNNER_TEMP")
+          # Not the .mk files: their rules are for package files, and these
+          # override other packages' variables on purpose
+          "$br/utils/check-package" -b Config.in \
+            $(find patches -name '*.patch' | sort)

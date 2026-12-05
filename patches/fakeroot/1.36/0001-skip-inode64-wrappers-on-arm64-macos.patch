@@ -1,0 +1,81 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] Skip $INODE64 wrappers on arm64 macOS
+
+arm64 macOS only has 64-bit inodes, so libSystem has no $INODE64
+symbol variants. Interposing them makes dyld abort as soon as
+libfakeroot is loaded:
+
+  dyld: symbol not found in flat namespace '_fstat$INODE64'
+
+Backported from fakeroot 2.1.4, which guards these wrappers with
+__DARWIN_ONLY_64_BIT_INO_T.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: https://salsa.debian.org/clint/fakeroot (fixed in 2.1.4)
+---
+ libfakeroot_inode64.c | 5 ++++-
+ wrapfunc.inp          | 7 +++++++
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+
+--- a/libfakeroot_inode64.c	2022-01-18 04:42:20
++++ b/libfakeroot_inode64.c	2026-12-02 15:03:26
+@@ -20,6 +20,8 @@
+ 
+    In this file, 'struct stat' is an alias for 'struct stat64'.
+ */
++#include <sys/types.h>
++#ifndef _DARWIN_FEATURE_ONLY_64_BIT_INODE
+ #define _DARWIN_USE_64_BIT_INODE
+ 
+ #include "config.h"
+@@ -141,6 +143,7 @@
+ 
+   return first;
+ }
+-#endif /* MAC_OS_X_VERSION_MIN_REQUIRED >= MAC_OS_X_VERSION_10_5 */
+ #endif /* HAVE_FTS_READ */
++#endif /* MAC_OS_X_VERSION_MIN_REQUIRED >= MAC_OS_X_VERSION_10_5 */
++#endif /* ifndef _DARWIN_FEATURE_ONLY_64_BIT_INODE */
+ #endif /* ifdef __APPLE__ */
+--- a/wrapfunc.inp	2024-06-06 23:17:37
++++ b/wrapfunc.inp	2026-12-02 15:03:26
+@@ -36,6 +36,7 @@
+ 
+ #ifdef __APPLE__
+ #ifdef __LP64__
++#include <sys/types.h>
+ getattrlist;int;(const char *path, void *attrList, void *attrBuf, size_t attrBufSize, unsigned int options);(path, attrList, attrBuf, attrBufSize, options)
+ #ifdef HAVE_FGETATTRLIST
+ fgetattrlist;int;(int fd, void *attrList, void *attrBuf, size_t attrBufSize, unsigned int options);(fd, attrList, attrBuf, attrBufSize, options)
+@@ -51,9 +52,11 @@
+ #endif
+ #if MAC_OS_X_VERSION_MIN_REQUIRED >= MAC_OS_X_VERSION_10_5
+ #include <spawn.h>
++#if !__DARWIN_ONLY_64_BIT_INO_T
+ lstat$INODE64;int;(const char *file_name, struct stat *buf);(file_name, buf)
+ stat$INODE64;int;(const char *file_name, struct stat *buf);(file_name, buf)
+ fstat$INODE64;int;(int fd, struct stat *buf);(fd, buf)
++#endif /* !__DARWIN_ONLY_64_BIT_INO_T */
+ posix_spawn;int;(pid_t * __restrict pid, const char * __restrict path, const posix_spawn_file_actions_t *file_actions, const posix_spawnattr_t * __restrict attrp, char *const argv[ __restrict], char *const envp[ __restrict]);(pid, path, file_actions, attrp, argv, envp)
+ posix_spawnp;int;(pid_t * __restrict pid, const char * __restrict path, const posix_spawn_file_actions_t *file_actions, const posix_spawnattr_t * __restrict attrp, char *const argv[ __restrict], char *const envp[ __restrict]);(pid, path, file_actions, attrp, argv, envp)
+ #endif
+@@ -236,7 +239,9 @@
+ fts_read;FTSENT *;(FTS *ftsp);(ftsp)
+ #ifdef __APPLE__
+ #if MAC_OS_X_VERSION_MIN_REQUIRED >= MAC_OS_X_VERSION_10_5
++#if !__DARWIN_ONLY_64_BIT_INO_T
+ fts_read$INODE64;FTSENT *;(FTS *ftsp);(ftsp)
++#endif /* !__DARWIN_ONLY_64_BIT_INO_T */
+ #endif
+ #endif /* ifdef __APPLE__ */
+ #endif /* HAVE_FTS_READ */
+@@ -244,7 +249,9 @@
+ fts_children;FTSENT *;(FTS *ftsp, int options);(ftsp, options)
+ #ifdef __APPLE__
+ #if MAC_OS_X_VERSION_MIN_REQUIRED >= MAC_OS_X_VERSION_10_5
++#if !__DARWIN_ONLY_64_BIT_INO_T
+ fts_children$INODE64;FTSENT *;(FTS *ftsp, int options);(ftsp, options)
++#endif /* !__DARWIN_ONLY_64_BIT_INO_T */
+ #endif
+ #endif /* ifdef __APPLE__ */
+ #endif /* HAVE_FTS_CHILDREN */

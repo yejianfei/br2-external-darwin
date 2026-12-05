@@ -1,0 +1,231 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] Keep the preload across SIP-protected programs on macOS
+
+System Integrity Protection strips DYLD_* from the environment of any
+program started from /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec or
+/System. libfakeroot is then gone in the child: a "#!/bin/sh" script
+run under fakeroot does a real chown() and fails with EPERM, and
+anything it starts isn't faked either.
+
+Map those programs to a copy found in PATH outside the SIP directories
+(e.g. the GNU tools from Homebrew), and do the same for the interpreter
+of a script, in libfakeroot's execve() and posix_spawn() wrappers. sh
+maps to bash with argv[0] kept as sh, so bash runs in POSIX mode. With
+no replacement in PATH, the program runs as before.
+
+The fakeroot script itself execs the command from /bin/sh, without
+libfakeroot. Start it from a bash outside SIP instead, so the wrappers
+above see it.
+
+Only affects macOS, the code is in the __APPLE__ section and behind
+MACOSX_TRUE.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: N/A, macOS host support only
+---
+--- a/libfakeroot.c
++++ b/libfakeroot.c
+@@ -2383,6 +2383,132 @@
+   altenv[envcount] = *insenvp;
+   altenv[envcount+1] = NULL;
+   return altenv;
++}
++
++/* SIP strips DYLD_* from the environment of anything started from these
++   directories, so libfakeroot would be gone in the child. Run a copy found
++   in PATH outside of them instead (the GNU tools from Homebrew, bash for
++   sh), and do the same for the interpreter of a script. */
++static const char *const sip_dirs[] = {
++  "/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "/System/", NULL
++};
++
++static int is_sip_path(const char *path)
++{
++  int i;
++  for (i = 0; sip_dirs[i]; ++i) {
++    if (strncmp(path, sip_dirs[i], strlen(sip_dirs[i])) == 0)
++      return 1;
++  }
++  return 0;
++}
++
++/* Look name up in PATH, skipping the SIP directories. sh is served by
++   bash, which runs in POSIX mode when argv[0] is sh. Caller frees. */
++static char *find_non_sip(const char *name)
++{
++  const char *search = getenv("PATH");
++  const char *dir, *end;
++  char *buff;
++  struct stat info;
++
++  if (strcmp(name, "sh") == 0)
++    name = "bash";
++  if (!search)
++    return NULL;
++  buff = (char *)malloc(strlen(search) + strlen(name) + 2);
++  if (!buff)
++    return NULL;
++  for (dir = search; *dir; dir = *end ? end + 1 : end) {
++    size_t len;
++    if (!(end = strchr(dir, ':')))
++      end = dir + strlen(dir);
++    len = end - dir;
++    if (!len)
++      continue;
++    memcpy(buff, dir, len);
++    sprintf(buff + len, "/%s", name);
++    if (!is_sip_path(buff) && !stat(buff, &info) && S_ISREG(info.st_mode) &&
++        !access(buff, X_OK))
++      return buff;
++  }
++  free(buff);
++  return NULL;
++}
++
++struct sip_exec {
++  char *path;   /* program to run instead */
++  char **argv;  /* its arguments, NULL to keep the caller's */
++  char *line;   /* the #! line the arguments point into */
++};
++
++static void sip_exec_free(struct sip_exec *sip)
++{
++  free(sip->path);
++  free(sip->argv);
++  free(sip->line);
++}
++
++/* Return 1 and fill sip when path, or the interpreter of the script at
++   path, is under SIP and has a replacement in PATH. Like the kernel, take
++   everything after the interpreter as a single argument. */
++static int sip_redirect(const char *path, char *const argv[], struct sip_exec *sip)
++{
++  char *interp, *arg = NULL, *p;
++  ssize_t n;
++  int fd, argc, k;
++
++  if (!(sip->line = (char *)malloc(256)))
++    return 0;
++  if ((fd = open(path, O_RDONLY)) < 0)
++    return 0;
++  n = read(fd, sip->line, 255);
++  close(fd);
++
++  if (n < 2 || sip->line[0] != '#' || sip->line[1] != '!') {
++    if (!is_sip_path(path))
++      return 0;
++    sip->path = find_non_sip(strrchr(path, '/') + 1);
++    return sip->path != NULL;
++  }
++
++  sip->line[n] = '\0';
++  if ((p = strchr(sip->line, '\n')))
++    *p = '\0';
++  for (interp = sip->line + 2; *interp == ' ' || *interp == '\t'; ++interp)
++    ;
++  for (p = interp; *p && *p != ' ' && *p != '\t'; ++p)
++    ;
++  if (*p) {
++    *p++ = '\0';
++    while (*p == ' ' || *p == '\t')
++      ++p;
++    if (*p) {
++      arg = p;
++      for (p += strlen(p); p > arg && (p[-1] == ' ' || p[-1] == '\t'); )
++        *--p = '\0';
++    }
++  }
++  if (!is_sip_path(interp) || !(sip->path = find_non_sip(strrchr(interp, '/') + 1)))
++    return 0;
++
++  for (argc = 0; argv[argc]; ++argc)
++    ;
++  if (!(sip->argv = (char **)malloc((argc + 3) * sizeof(char *)))) {
++    free(sip->path);
++    sip->path = NULL;
++    return 0;
++  }
++  k = 0;
++  sip->argv[k++] = interp;
++  if (arg)
++    sip->argv[k++] = arg;
++  sip->argv[k++] = (char *)path;
++  if (argc)
++    memcpy(sip->argv + k, argv + 1, argc * sizeof(char *));
++  else
++    sip->argv[k] = NULL;
++  return 1;
+ }
+ 
+ int execve(const char *path, char *const argv[], char *const envp[])
+@@ -2390,6 +2516,7 @@
+   int result;
+   char **altenv;
+   char *insenv;
++  struct sip_exec sip = { NULL, NULL, NULL };
+ 
+   if (!path || !argv || !envp || is_spawnexec_active()) {
+     enter_spawnexec();
+@@ -2398,6 +2525,11 @@
+     return result;
+   }
+ 
++  if (sip_redirect(path, argv, &sip)) {
++    path = sip.path;
++    if (sip.argv)
++      argv = sip.argv;
++  }
+   altenv = get_exec_envp(envp, &insenv);
+   enter_spawnexec();
+   result = next_execve(path, argv, altenv);
+@@ -2406,6 +2538,7 @@
+     free(altenv);
+   if (insenv)
+     free(insenv);
++  sip_exec_free(&sip);
+   return result;
+ }
+ 
+@@ -2556,6 +2689,7 @@
+   int result;
+   char **altenv;
+   char *insenv;
++  struct sip_exec sip = { NULL, NULL, NULL };
+ 
+   if (!path || !argv || !envp || is_spawnexec_active()) {
+     enter_spawnexec();
+@@ -2564,6 +2698,11 @@
+     return result;
+   }
+ 
++  if (sip_redirect(path, argv, &sip)) {
++    path = sip.path;
++    if (sip.argv)
++      argv = sip.argv;
++  }
+   altenv = get_exec_envp(envp, &insenv);
+   enter_spawnexec();
+   result = next_posix_spawn(pid, path, file_actions, attrp, argv, altenv);
+@@ -2572,6 +2711,7 @@
+     free(altenv);
+   if (insenv)
+     free(insenv);
++  sip_exec_free(&sip);
+   return result;
+ }
+ 
+--- a/scripts/fakeroot.in
++++ b/scripts/fakeroot.in
+@@ -172,6 +172,12 @@
+   @MACOSX_TRUE@FAKEROOTKEY=$FAKEROOTKEY @LDEXTRAVAR@ @LDPRELOADVAR@="$FAKEROOT_LIB" ${SHELL:-/bin/sh}
+   RESULT=$?
+ else
++  # SIP drops DYLD_* when starting anything from /bin, /usr/bin and friends.
++  # Start the command from a bash outside those, so libfakeroot can redirect it.
++  @MACOSX_TRUE@for dir in `echo "$PATH" | tr : " "`; do
++  @MACOSX_TRUE@  case "$dir" in /bin|/sbin|/usr/bin|/usr/sbin|/usr/libexec|/System/*) continue ;; esac
++  @MACOSX_TRUE@  if test -x "$dir/bash"; then set -- "$dir/bash" -c "exec \"\$@\"" fakeroot "$@"; break; fi
++  @MACOSX_TRUE@done
+   @MACOSX_FALSE@FAKEROOTKEY=$FAKEROOTKEY @LDLIBPATHVAR@="$PATHS" @LDEXTRAVAR@ @LDPRELOADVAR@="$FAKEROOT_LIB" "$@"
+   @MACOSX_TRUE@FAKEROOTKEY=$FAKEROOTKEY @LDEXTRAVAR@ @LDPRELOADVAR@="$FAKEROOT_LIB" "$@"
+   RESULT=$?

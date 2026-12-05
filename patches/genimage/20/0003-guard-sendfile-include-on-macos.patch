@@ -1,0 +1,23 @@
+From: yejianfei <yejianfei.billy@gmail.com>
+Subject: [PATCH] image-verity: don't include sys/sendfile.h on macOS
+
+macOS has no <sys/sendfile.h>, and nothing in image-verity.c calls
+sendfile() anyway.
+
+Only affects macOS hosts.
+
+Signed-off-by: yejianfei <yejianfei.billy@gmail.com>
+Upstream: N/A, macOS host support only
+---
+--- a/image-verity.c
++++ b/image-verity.c
+@@ -22,7 +22,9 @@
+ #include <string.h>
+ #include <stdlib.h>
+ #include <unistd.h>
++#ifndef __APPLE__
+ #include <sys/sendfile.h>
++#endif
+ #include <sys/stat.h>
+ 
+ #include "genimage.h"
